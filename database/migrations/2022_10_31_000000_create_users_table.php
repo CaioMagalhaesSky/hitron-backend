@@ -16,7 +16,7 @@ return new class extends Migration
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('name');
-            $table->string('email');
+            $table->string('email')->unique();
             $table->string('password');
             $table->string('avatar')->nullable();
             
@@ -35,7 +35,6 @@ return new class extends Migration
             $table->unsignedBigInteger('updated_by')->nullable();
 
             $table->index('name');
-            $table->index('email');
             $table->index('email_verify_token');
             $table->index('password');
             $table->index('role');

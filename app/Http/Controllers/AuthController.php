@@ -12,13 +12,14 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class AuthController extends Controller
 {
 
     public function __construct()
     {
-        $this->middleware('auth:api', ['except' => ['login', 'recovery_password', 'register', 'activate', 'request_new_activation_code']]);
+        $this->middleware('auth:api', ['except' => ['login', 'google', 'recovery_password', 'register', 'activate', 'request_new_activation_code']]);
     }
 
     public function login(Request $request): \Illuminate\Http\JsonResponse
@@ -123,13 +124,81 @@ class AuthController extends Controller
         }
     }
 
+    public function google(Request $request): \Illuminate\Http\JsonResponse
+    {
+        try {
+            $validator = Validator::make($request->all(), [
+                'email'     => 'required|email',
+                'name'      => 'required|string|max:191',
+                'id_google' => 'required|string',
+                'avatar'    => 'nullable|string'
+            ]);
+
+            if ($validator->fails()) {
+                return response()->json([
+                    'error' => $validator->errors()
+                ], 406);
+            }
+
+            $user = User::where('email', $request->email)
+                ->orWhere('id_google', $request->id_google)
+                ->first();
+
+            if (!$user) {
+                $user = User::create([
+                    'name' => $request->name,
+                    'email' => $request->email,
+                    'id_google' => $request->id_google,
+                    'password' => Hash::make(Str::random(24)),
+                    'status' => 'Approved',
+                    'role' => 'Client',
+                    'email_verified_at' => now(),
+                    'avatar' => $request->avatar
+                ]);
+            } else {
+                // Update linkage and approve pending accounts
+                $user->update([
+                    'id_google' => $request->id_google,
+                    'name' => $request->name ?: $user->name,
+                    'avatar' => $request->avatar ?: $user->avatar,
+                    'email_verified_at' => $user->email_verified_at ?? now(),
+                    'status' => $user->status === 'Disapproved' ? $user->status : 'Approved'
+                ]);
+            }
+
+            if (in_array($user->status, ['Disapproved', 'Suspended'])) {
+                return response()->json([
+                    'title'   => 'Conta não pode acessar.',
+                    'message' => 'Entre em contato com o suporte.',
+                ], 403);
+            }
+
+            $token = Auth::login($user);
+            $organization = Organizations::where('id', $user->organization_id)->with('configuration')->first();
+
+            ActivityLogHelper::create($user, 'Login com Google.', request()->all());
+
+            return response()->json([
+                'status' => 'success',
+                'user' => $user,
+                'organization' => $organization,
+                'authorization' => [
+                    'token' => $token,
+                    'type' => 'bearer',
+                ]
+            ]);
+        } catch (\Exception $e) {
+            return response()->json(['message' => $e->getMessage()], 500);
+        }
+    }
+
     public function register(Request $request): \Illuminate\Http\JsonResponse
     {
         try {
 
             $validator = Validator::make($request->all(), [
                 'name'                  => 'required|string|max:191',
-                'email'                 => 'required|email|unique:users',
+                'email'                 => 'required|email',
                 'password'              => 'required_without:id_google',
                 'password_confirmation' => 'required_without:id_google',
                 'regulation'            => 'required|boolean'
@@ -145,14 +214,44 @@ class AuthController extends Controller
 
             $user = User::where('email', $request->email)->first();
 
-            if ($user) {
+            // Usuário já existe e nunca ativou: sobrescreve cadastro e reenviamos código
+            if ($user && $user->status === 'Pending' && is_null($user->email_verified_at)) {
+                $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+                $user->update([
+                    'name'              => $request->name,
+                    'password'          => Hash::make($request->password),
+                    'email_verify_token'=> $code,
+                ]);
+
+                MailerHelper::send($user->email, $user, "Ativar conta", "emails.activateaccount", [
+                    'email' => $user->email,
+                    'name' => $user->name,
+                    'code' => $code,
+                    'read_token' => Str::random(60),
+                    'image_email_header' => env('IMAGE_EMAIL_HEADER'),
+                    'url' => env('BASE_URL') . '/activation?code=' . $code,
+                    'contact' => env('MAIL_CONTACT'),
+                    'support' => env('MAIL_SUPPORT'),
+                    'color' => env('SECONDARY_COLOR')
+                ]);
+
                 return response()->json([
-                    'title'     => 'Não foi possível cadastrar usuário.',
-                    'message'   => 'E-mail já registrado.'
-                ], 401);
+                    'title'     => 'Cadastro atualizado.',
+                    'message'   => 'Reenviamos o código de ativação para seu e-mail.'
+                ], 200);
             }
 
-            $code = Str::random(6);
+            // Usuário já existe e está ativo/suspenso/etc
+            if ($user) {
+                return response()->json([
+                    'title'     => 'E-mail já registrado.',
+                    'message'   => 'Se esqueceu a senha, recupere o acesso.',
+                    'redirect'  => 'forgot_password'
+                ], 409);
+            }
+
+            $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
             $user = User::create([
                 'name' => $request->name,
@@ -257,7 +356,7 @@ class AuthController extends Controller
                 ], 401);
             }
 
-            $code = Str::random(6);
+            $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
             User::where('id', $user->id)->update([
                 'email_verify_token' => $code

@@ -38,7 +38,7 @@ class PasswordResetController extends Controller
             }
 
             $token = Str::random(60);
-            $code = Str::random(6);
+            $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
 
             $passwordReset = PasswordReset::updateOrCreate(
@@ -126,7 +126,7 @@ class PasswordResetController extends Controller
                 'email'                 => 'required|email',
                 'password'              => 'required|min:6',
                 'password_confirmation' =>'required|same:password',
-                'code'                 => 'required|string|size:6'
+                'code'                 => 'required|string|size:6|regex:/^[0-9]{6}$/'
             ];
     
             $errors = config('errormessages');

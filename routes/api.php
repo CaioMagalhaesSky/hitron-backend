@@ -47,6 +47,7 @@ Route::group([
 
             Route::controller(AuthController::class)->group(function () {
                 Route::post('login', 'login');
+                Route::post('google', 'google');
                 Route::post('register', 'register');
                 Route::post('activate', 'activate');
                 Route::post('request_new_activation_code', 'request_new_activation_code');

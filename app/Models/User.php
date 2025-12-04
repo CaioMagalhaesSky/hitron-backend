@@ -19,13 +19,15 @@ class User extends Authenticatable implements JWTSubject
     protected $fillable = [
         'name',
         'email',
+        'id_google',
         'password',
         'status',
         'role',
         'email_verify_token',
         'email_verified_at',
         'owner',
-        'updated_by'
+        'updated_by',
+        'avatar'
     ];
 
     protected $hidden = [
